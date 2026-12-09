@@ -1,6 +1,6 @@
 # GGUF VRAM Estimator
 
-An **OpenMadurAI** community tool to estimate GPU VRAM, system RAM, KV cache, and quantization fit before downloading local GGUF LLM weights. Includes both a zero-dependency Python CLI (`estimator.py`) and a self-contained, offline-ready dark-mode web calculator (`index.html`) deployable directly to GitHub Pages.
+A tool to estimate GPU VRAM, system RAM, KV cache, and quantization fit before downloading local GGUF LLM weights. Includes both a zero-dependency Python CLI (`estimator.py`) and a self-contained, offline-ready dark-mode web calculator (`index.html`) deployable directly to GitHub Pages.
 
 ## Features
 

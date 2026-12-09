@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GGUF VRAM Estimator — OpenMadurAI</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --bg-elevated: #121826;
+      --bg-input: #0e1420;
+      --border: #232d42;
+      --border-focus: #3b82f6;
+      --text: #e6edf7;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+
+      --accent: #38bdf8;
+      --weights-color: #6366f1;
+      --kv-color: #06b6d4;
+      --overhead-color: #a855f7;
+
+      --green: #10b981;
+      --green-bg: rgba(16, 185, 129, 0.12);
+      --green-border: rgba(16, 185, 129, 0.35);
+
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.12);
+      --amber-border: rgba(245, 158, 11, 0.35);
+
+      --red: #ef4444;
+      --red-bg: rgba(239, 68, 68, 0.12);
+      --red-border: rgba(239, 68, 68, 0.35);
+
+      --radius: 12px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: radial-gradient(circle at top right, #131c31 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+      padding: 28px 18px 48px;
+    }
+
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+
+    h1 {
+      font-size: 1.75rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      color: var(--text-muted);
+      font-size: 0.94rem;
+      margin-top: 4px;
+    }
+
+    .offline-pill {
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1.15fr;
+      gap: 20px;
+      margin-bottom: 20px;
+    }
+
+    @media (max-width: 860px) {
+      .grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+    }
+
+    .card-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+    }
+
+    .field {
+      margin-bottom: 14px;
+    }
+
+    .field:last-child {
+      margin-bottom: 0;
+    }
+
+    label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+
+    label span.hint {
+      font-size: 0.78rem;
+      color: var(--text-dim);
+      font-weight: 400;
+    }
+
+    select,
+    input[type="number"] {
+      width: 100%;
+      background: var(--bg-input);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-size: 0.92rem;
+      font-family: var(--font-sans);
+      transition: border-color 0.15s ease;
+    }
+
+    input[type="number"] {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    select:focus,
+    input:focus {
+      outline: none;
+      border-color: var(--border-focus);
+    }
+
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .row-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+
+    @media (max-width: 540px) {
+      .row-4 {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .quant-note {
+      margin-top: 8px;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    /* Verdict Banner */
+    .verdict-box {
+      border-radius: 10px;
+      padding: 16px;
+      border: 1px solid var(--border);
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .verdict-box.full-gpu {
+      background: var(--green-bg);
+      border-color: var(--green-border);
+    }
+
+    .verdict-box.hybrid {
+      background: var(--amber-bg);
+      border-color: var(--amber-border);
+    }
+
+    .verdict-box.oom {
+      background: var(--red-bg);
+      border-color: var(--red-border);
+    }
+
+    .verdict-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-bottom: 2px;
+    }
+
+    .verdict-text {
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+
+    .full-gpu .verdict-text { color: var(--green); }
+    .hybrid .verdict-text { color: var(--amber); }
+    .oom .verdict-text { color: var(--red); }
+
+    .offload-stat {
+      text-align: right;
+    }
+
+    .offload-value {
+      font-family: var(--font-mono);
+      font-size: 1.45rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Segmented Breakdown Bar */
+    .bar-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 8px;
+      font-size: 0.88rem;
+    }
+
+    .total-readout {
+      font-family: var(--font-mono);
+      font-size: 1.3rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bar-track {
+      position: relative;
+      height: 24px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      margin-bottom: 12px;
+    }
+
+    .bar-seg {
+      height: 100%;
+      transition: width 0.2s ease;
+    }
+
+    .seg-weights { background: var(--weights-color); }
+    .seg-kv { background: var(--kv-color); }
+    .seg-overhead { background: var(--overhead-color); }
+
+    .vram-marker {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #ffffff;
+      box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+      pointer-events: none;
+    }
+
+    .legend {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 540px) {
+      .legend {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .legend-item {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    .legend-top {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 3px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .legend-val {
+      font-family: var(--font-mono);
+      font-size: 1.05rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hw-summary {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 0.84rem;
+    }
+
+    .hw-summary div span {
+      display: block;
+      color: var(--text-dim);
+      font-size: 0.76rem;
+    }
+
+    .hw-summary div strong {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Comparison Matrix */
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 10px 10px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    th {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    td.num, th.num {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    tbody tr {
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+
+    tbody tr:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    tbody tr.active-row {
+      background: rgba(56, 189, 248, 0.08);
+    }
+
+    .pill {
+      display: inline-block;
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+
+    .pill.full-gpu {
+      color: var(--green);
+      background: var(--green-bg);
+      border-color: var(--green-border);
+    }
+
+    .pill.hybrid {
+      color: var(--amber);
+      background: var(--amber-bg);
+      border-color: var(--amber-border);
+    }
+
+    .pill.oom {
+      color: var(--red);
+      background: var(--red-bg);
+      border-color: var(--red-border);
+    }
+
+    .rec-badge {
+      font-size: 0.7rem;
+      font-weight: 600;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      border-radius: 4px;
+      padding: 1px 5px;
+      margin-left: 6px;
+    }
+
+    footer {
+      margin-top: 24px;
+      text-align: center;
+      font-size: 0.8rem;
+      color: var(--text-dim);
+    }
+
+    footer code {
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <div class="brand-tag">OpenMadurAI Community Tool</div>
+        <h1>GGUF VRAM &amp; Memory Estimator</h1>
+        <p class="subtitle">Plan local LLM quantization, context window, and GPU/CPU offload budgets before downloading weights.</p>
+      </div>
+      <div class="offline-pill">Zero-dependency &middot; Offline Ready</div>
+    </header>
+
+    <div class="grid">
+      <!-- Controls Card -->
+      <section class="card" aria-label="Model and Hardware Configuration">
+        <div class="card-title">Configuration</div>
+
+        <div class="field">
+          <label for="modelSelect">
+            Model Preset
+            <span class="hint">Auto-fills KV architecture</span>
+          </label>
+          <select id="modelSelect"></select>
+        </div>
+
+        <div class="field row-4">
+          <div>
+            <label for="paramsInput">Params (B)</label>
+            <input id="paramsInput" type="number" min="0.1" step="0.1" value="7.0" />
+          </div>
+          <div>
+            <label for="layersInput">Layers</label>
+            <input id="layersInput" type="number" min="1" step="1" value="28" />
+          </div>
+          <div>
+            <label for="kvHeadsInput">KV Heads</label>
+            <input id="kvHeadsInput" type="number" min="1" step="1" value="4" />
+          </div>
+          <div>
+            <label for="headDimInput">Head Dim</label>
+            <input id="headDimInput" type="number" min="16" step="16" value="128" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="quantSelect">
+            Quantization
+            <span class="hint" id="bpwLabel">4.85 bpw</span>
+          </label>
+          <select id="quantSelect"></select>
+          <div class="quant-note" id="quantNote"></div>
+        </div>
+
+        <div class="field row-2">
+          <div>
+            <label for="ctxSelect">Context Window</label>
+            <select id="ctxSelect">
+              <option value="2048">2,048 tokens</option>
+              <option value="4096">4,096 tokens</option>
+              <option value="8192" selected>8,192 tokens</option>
+              <option value="16384">16,384 tokens</option>
+              <option value="32768">32,768 tokens</option>
+              <option value="65536">65,536 tokens</option>
+              <option value="131072">131,072 tokens</option>
+              <option value="custom">Custom...</option>
+            </select>
+          </div>
+          <div>
+            <label for="ctxCustomInput">
+              Tokens
+              <span class="hint">FP16 KV</span>
+            </label>
+            <input id="ctxCustomInput" type="number" min="128" step="512" value="8192" />
+          </div>
+        </div>
+
+        <div class="field row-2">
+          <div>
+            <label for="vramInput">GPU VRAM (GB)</label>
+            <input id="vramInput" type="number" min="0" step="0.5" value="8" />
+          </div>
+          <div>
+            <label for="ramInput">System RAM (GB)</label>
+            <input id="ramInput" type="number" min="0" step="1" value="16" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="overheadInput">
+            Runtime Overhead Buffer (GB)
+            <span class="hint">CUDA/Metal/scratchpad</span>
+          </label>
+          <input id="overheadInput" type="number" min="0" step="0.1" value="0.6" />
+        </div>
+      </section>
+
+      <!-- Results Card -->
+      <section class="card" aria-label="Memory Breakdown and Fit Verdict">
+        <div class="card-title">Memory Estimate &amp; Fit Verdict</div>
+
+        <div class="verdict-box full-gpu" id="verdictBox">
+          <div>
+            <div class="verdict-label">Fit Verdict</div>
+            <div class="verdict-text" id="verdictText">FULL GPU OFFLOAD</div>
+          </div>
+          <div class="offload-stat">
+            <div class="verdict-label">GPU Offload Share</div>
+            <div class="offload-value" id="offloadPct">100.0%</div>
+          </div>
+        </div>
+
+        <div class="bar-header">
+          <span>Estimated Total Memory</span>
+          <span class="total-readout" id="totalGbReadout">4.99 GB</span>
+        </div>
+
+        <div class="bar-track" id="barTrack" title="White vertical line indicates GPU VRAM limit when applicable">
+          <div class="bar-seg seg-weights" id="segWeights"></div>
+          <div class="bar-seg seg-kv" id="segKv"></div>
+          <div class="bar-seg seg-overhead" id="segOverhead"></div>
+          <div class="vram-marker" id="vramMarker" style="display: none;"></div>
+        </div>
+
+        <div class="legend">
+          <div class="legend-item">
+            <div class="legend-top"><span class="dot seg-weights"></span>Model Weights</div>
+            <div class="legend-val" id="weightsGbVal">3.95 GB</div>
+          </div>
+          <div class="legend-item">
+            <div class="legend-top"><span class="dot seg-kv"></span>KV Cache</div>
+            <div class="legend-val" id="kvGbVal">0.44 GB</div>
+          </div>
+          <div class="legend-item">
+            <div class="legend-top"><span class="dot seg-overhead"></span>Overhead</div>
+            <div class="legend-val" id="overheadGbVal">0.60 GB</div>
+          </div>
+        </div>
+
+        <div class="hw-summary">
+          <div>
+            <span>GPU VRAM Limit</span>
+            <strong id="hwVramVal">8.00 GB</strong>
+          </div>
+          <div>
+            <span>System RAM</span>
+            <strong id="hwRamVal">16.00 GB</strong>
+          </div>
+          <div>
+            <span>Combined Budget</span>
+            <strong id="hwCombinedVal">24.00 GB</strong>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Quantization Comparison Matrix -->
+    <section class="card" aria-label="Quantization Comparison Table">
+      <div class="card-title">All Quantizations Comparison (Click a row to select)</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Quantization</th>
+              <th class="num">BPW</th>
+              <th class="num">Weights</th>
+              <th class="num">KV Cache</th>
+              <th class="num">Total</th>
+              <th class="num">GPU %</th>
+              <th>Verdict</th>
+              <th>Quality Notes</th>
+            </tr>
+          </thead>
+          <tbody id="matrixBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      Formula matches <code>estimator.py</code>:
+      <code>weights = params &times; 10&#8313; &times; (bpw / 8) / 1024&#179;</code> &middot;
+      <code>kv_cache = 2 &times; layers &times; kv_heads &times; head_dim &times; ctx &times; 2 / 1024&#179;</code>
+    </footer>
+  </div>
+
+  <script>
+    const BYTES_PER_GB = 1024 ** 3;
+
+    // Embedded copy of presets.json so index.html works 100% offline via file://
+    const DEFAULT_PRESETS = {
+      models: [
+        { id: "gemma-3-4b", name: "Gemma 3 4B", params_b: 4.0, layers: 34, kv_heads: 4, head_dim: 256 },
+        { id: "qwen-2.5-3b", name: "Qwen 2.5 3B", params_b: 3.0, layers: 36, kv_heads: 2, head_dim: 128 },
+        { id: "qwen-2.5-7b", name: "Qwen 2.5 7B", params_b: 7.0, layers: 28, kv_heads: 4, head_dim: 128 },
+        { id: "llama-3.2-3b", name: "Llama 3.2 3B", params_b: 3.0, layers: 28, kv_heads: 8, head_dim: 128 },
+        { id: "mistral-7b-v0.3", name: "Mistral 7B v0.3", params_b: 7.2, layers: 32, kv_heads: 8, head_dim: 128 }
+      ],
+      quants: [
+        { name: "FP16", bpw: 16.0, recommended: false, quality_note: "Unquantized 16-bit baseline; lossless reference quality with highest VRAM demand." },
+        { name: "Q8_0", bpw: 8.50, recommended: false, quality_note: "Near-lossless 8-bit quantization; virtually indistinguishable from FP16." },
+        { name: "Q6_K", bpw: 6.56, recommended: false, quality_note: "Very high fidelity; minimal perplexity loss with notable VRAM savings over Q8_0." },
+        { name: "Q5_K_M", bpw: 5.69, recommended: false, quality_note: "High quality 5-bit K-quant; great balance when you have slightly extra VRAM headroom." },
+        { name: "Q4_K_M", bpw: 4.85, recommended: true, quality_note: "Recommended sweet spot; strong speed-to-quality ratio for consumer GPUs." },
+        { name: "Q3_K_M", bpw: 4.05, recommended: false, quality_note: "Compact 3-bit K-quant; noticeable quality drop on complex reasoning and coding." },
+        { name: "IQ2_XS", bpw: 2.31, recommended: false, quality_note: "Ultra-low 2-bit importance quant; emergency fit only with significant degradation." }
+      ]
+    };
+
+    let presets = DEFAULT_PRESETS;
+
+    const el = {
+      modelSelect: document.getElementById("modelSelect"),
+      paramsInput: document.getElementById("paramsInput"),
+      layersInput: document.getElementById("layersInput"),
+      kvHeadsInput: document.getElementById("kvHeadsInput"),
+      headDimInput: document.getElementById("headDimInput"),
+      quantSelect: document.getElementById("quantSelect"),
+      bpwLabel: document.getElementById("bpwLabel"),
+      quantNote: document.getElementById("quantNote"),
+      ctxSelect: document.getElementById("ctxSelect"),
+      ctxCustomInput: document.getElementById("ctxCustomInput"),
+      vramInput: document.getElementById("vramInput"),
+      ramInput: document.getElementById("ramInput"),
+      overheadInput: document.getElementById("overheadInput"),
+      verdictBox: document.getElementById("verdictBox"),
+      verdictText: document.getElementById("verdictText"),
+      offloadPct: document.getElementById("offloadPct"),
+      totalGbReadout: document.getElementById("totalGbReadout"),
+      segWeights: document.getElementById("segWeights"),
+      segKv: document.getElementById("segKv"),
+      segOverhead: document.getElementById("segOverhead"),
+      vramMarker: document.getElementById("vramMarker"),
+      weightsGbVal: document.getElementById("weightsGbVal"),
+      kvGbVal: document.getElementById("kvGbVal"),
+      overheadGbVal: document.getElementById("overheadGbVal"),
+      hwVramVal: document.getElementById("hwVramVal"),
+      hwRamVal: document.getElementById("hwRamVal"),
+      hwCombinedVal: document.getElementById("hwCombinedVal"),
+      matrixBody: document.getElementById("matrixBody")
+    };
+
+    function calculateEstimate(paramsB, layers, kvHeads, headDim, bpw, ctx, vramGb, ramGb, overheadGb) {
+      const weightsGb = (paramsB * 1e9 * (bpw / 8.0)) / BYTES_PER_GB;
+      const kvCacheGb = (2 * layers * kvHeads * headDim * ctx * 2) / BYTES_PER_GB;
+      const totalGb = weightsGb + kvCacheGb + overheadGb;
+
+      let gpuOffloadPct = 0;
+      if (totalGb <= 0 || (vramGb > 0 && totalGb <= vramGb)) {
+        gpuOffloadPct = 100.0;
+      } else {
+        gpuOffloadPct = Math.max(0.0, Math.min(100.0, (vramGb / totalGb) * 100.0));
+      }
+
+      let verdict = "OUT OF MEMORY / EXCEEDS HARDWARE";
+      let verdictClass = "oom";
+      if (vramGb > 0 && totalGb <= vramGb) {
+        verdict = "FULL GPU OFFLOAD";
+        verdictClass = "full-gpu";
+      } else if (totalGb <= vramGb + ramGb) {
+        verdict = "HYBRID GPU + CPU OFFLOAD";
+        verdictClass = "hybrid";
+      }
+
+      return { weightsGb, kvCacheGb, overheadGb, totalGb, gpuOffloadPct, verdict, verdictClass };
+    }
+
+    function populateSelectors() {
+      const currentModel = el.modelSelect.value || "qwen-2.5-7b";
+      el.modelSelect.innerHTML = "";
+      presets.models.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = `${m.name} (${m.params_b.toFixed(1)}B)`;
+        el.modelSelect.appendChild(opt);
+      });
+      const customOpt = document.createElement("option");
+      customOpt.value = "custom";
+      customOpt.textContent = "Custom Parameters";
+      el.modelSelect.appendChild(customOpt);
+
+      el.modelSelect.value = presets.models.some((m) => m.id === currentModel) ? currentModel : presets.models[0].id;
+
+      const currentQuant = el.quantSelect.value || "Q4_K_M";
+      el.quantSelect.innerHTML = "";
+      presets.quants.forEach((q) => {
+        const opt = document.createElement("option");
+        opt.value = q.name;
+        opt.textContent = q.recommended ? `${q.name} (${q.bpw.toFixed(2)} bpw) ★ Recommended` : `${q.name} (${q.bpw.toFixed(2)} bpw)`;
+        el.quantSelect.appendChild(opt);
+      });
+      el.quantSelect.value = presets.quants.some((q) => q.name === currentQuant) ? currentQuant : "Q4_K_M";
+    }
+
+    function applyModelPreset(modelId) {
+      const m = presets.models.find((item) => item.id === modelId);
+      if (!m) return;
+      el.paramsInput.value = m.params_b;
+      el.layersInput.value = m.layers;
+      el.kvHeadsInput.value = m.kv_heads;
+      el.headDimInput.value = m.head_dim;
+    }
+
+    function readInputs() {
+      const paramsB = Math.max(0.1, parseFloat(el.paramsInput.value) || 0.1);
+      const layers = Math.max(1, parseInt(el.layersInput.value, 10) || 1);
+      const kvHeads = Math.max(1, parseInt(el.kvHeadsInput.value, 10) || 1);
+      const headDim = Math.max(16, parseInt(el.headDimInput.value, 10) || 16);
+      const ctx = Math.max(128, parseInt(el.ctxCustomInput.value, 10) || 128);
+      const vramGb = Math.max(0, parseFloat(el.vramInput.value) || 0);
+      const ramGb = Math.max(0, parseFloat(el.ramInput.value) || 0);
+      const overheadGb = Math.max(0, parseFloat(el.overheadInput.value) || 0);
+      const quant = presets.quants.find((q) => q.name === el.quantSelect.value) || presets.quants[0];
+      return { paramsB, layers, kvHeads, headDim, ctx, vramGb, ramGb, overheadGb, quant };
+    }
+
+    function render() {
+      const s = readInputs();
+      const res = calculateEstimate(s.paramsB, s.layers, s.kvHeads, s.headDim, s.quant.bpw, s.ctx, s.vramGb, s.ramGb, s.overheadGb);
+
+      el.bpwLabel.textContent = `${s.quant.bpw.toFixed(2)} bpw`;
+      el.quantNote.textContent = s.quant.quality_note;
+
+      el.verdictBox.className = `verdict-box ${res.verdictClass}`;
+      el.verdictText.textContent = res.verdict;
+      el.offloadPct.textContent = `${res.gpuOffloadPct.toFixed(1)}%`;
+
+      el.totalGbReadout.textContent = `${res.totalGb.toFixed(2)} GB`;
+      el.weightsGbVal.textContent = `${res.weightsGb.toFixed(2)} GB`;
+      el.kvGbVal.textContent = `${res.kvCacheGb.toFixed(2)} GB`;
+      el.overheadGbVal.textContent = `${res.overheadGb.toFixed(2)} GB`;
+
+      el.hwVramVal.textContent = `${s.vramGb.toFixed(2)} GB`;
+      el.hwRamVal.textContent = `${s.ramGb.toFixed(2)} GB`;
+      el.hwCombinedVal.textContent = `${(s.vramGb + s.ramGb).toFixed(2)} GB`;
+
+      // Scale bar against max(totalGb, vramGb) so VRAM marker is positioned accurately
+      const scaleMax = Math.max(res.totalGb, s.vramGb, 0.1);
+      el.segWeights.style.width = `${(res.weightsGb / scaleMax) * 100}%`;
+      el.segKv.style.width = `${(res.kvCacheGb / scaleMax) * 100}%`;
+      el.segOverhead.style.width = `${(res.overheadGb / scaleMax) * 100}%`;
+
+      if (s.vramGb > 0 && s.vramGb < scaleMax) {
+        el.vramMarker.style.display = "block";
+        el.vramMarker.style.left = `${(s.vramGb / scaleMax) * 100}%`;
+      } else {
+        el.vramMarker.style.display = "none";
+      }
+
+      // Render comparison table
+      el.matrixBody.innerHTML = "";
+      presets.quants.forEach((q) => {
+        const rowRes = calculateEstimate(s.paramsB, s.layers, s.kvHeads, s.headDim, q.bpw, s.ctx, s.vramGb, s.ramGb, s.overheadGb);
+        const tr = document.createElement("tr");
+        if (q.name === s.quant.name) tr.className = "active-row";
+        tr.addEventListener("click", () => {
+          el.quantSelect.value = q.name;
+          render();
+        });
+
+        const recHtml = q.recommended ? `<span class="rec-badge">REC</span>` : "";
+        tr.innerHTML = `
+          <td><strong>${q.name}</strong>${recHtml}</td>
+          <td class="num">${q.bpw.toFixed(2)}</td>
+          <td class="num">${rowRes.weightsGb.toFixed(2)} GB</td>
+          <td class="num">${rowRes.kvCacheGb.toFixed(2)} GB</td>
+          <td class="num"><strong>${rowRes.totalGb.toFixed(2)} GB</strong></td>
+          <td class="num">${rowRes.gpuOffloadPct.toFixed(1)}%</td>
+          <td><span class="pill ${rowRes.verdictClass}">${rowRes.verdict}</span></td>
+          <td style="white-space: normal; min-width: 220px; color: var(--text-muted); font-size: 0.82rem;">${q.quality_note}</td>
+        `;
+        el.matrixBody.appendChild(tr);
+      });
+    }
+
+    function bindEvents() {
+      el.modelSelect.addEventListener("change", (e) => {
+        if (e.target.value !== "custom") {
+          applyModelPreset(e.target.value);
+        }
+        render();
+      });
+
+      [el.paramsInput, el.layersInput, el.kvHeadsInput, el.headDimInput].forEach((input) => {
+        input.addEventListener("input", () => {
+          el.modelSelect.value = "custom";
+          render();
+        });
+      });
+
+      el.ctxSelect.addEventListener("change", (e) => {
+        if (e.target.value !== "custom") {
+          el.ctxCustomInput.value = e.target.value;
+        }
+        render();
+      });
+
+      el.ctxCustomInput.addEventListener("input", () => {
+        const val = el.ctxCustomInput.value;
+        const hasOption = Array.from(el.ctxSelect.options).some((opt) => opt.value === val);
+        el.ctxSelect.value = hasOption ? val : "custom";
+        render();
+      });
+
+      [el.quantSelect, el.vramInput, el.ramInput, el.overheadInput].forEach((control) => {
+        control.addEventListener("input", render);
+        control.addEventListener("change", render);
+      });
+    }
+
+    async function init() {
+      // Try loading presets.json when served over HTTP/GitHub Pages; fall back silently offline.
+      if (window.location.protocol.startsWith("http")) {
+        try {
+          const resp = await fetch("./presets.json", { cache: "no-store" });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (Array.isArray(data.models) && Array.isArray(data.quants)) {
+              presets = data;
+            }
+          }
+        } catch (_) {
+          // Keep embedded DEFAULT_PRESETS
+        }
+      }
+
+      populateSelectors();
+      applyModelPreset(el.modelSelect.value);
+      bindEvents();
+      render();
+    }
+
+    init();
+  </script>
+</body>
+</html>
